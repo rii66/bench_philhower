@@ -1,0 +1,236 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include <U8g2lib.h>
+#include "config.h"
+
+// ============================================================
+// LAB BENCH PSU - Raspberry Pi Pico / RP2040
+// Display : U8G2_SSD1306_128X64_NONAME_F_HW_I2C
+//
+// MCU hanya membaca & menampilkan.
+// Current limit tetap dikendalikan secara analog oleh Op-Amp.
+// ============================================================
+
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
+
+// ------------------------- Data ADC -------------------------
+uint16_t rawSense = 0;
+uint16_t rawOpB   = 0;
+uint16_t rawPsu   = 0;
+
+float senseVoltage    = 0.0f;
+float opBAdcVoltage   = 0.0f;
+float opBOutputVoltage = 0.0f;
+float psuAdcVoltage   = 0.0f;
+
+float real_v  = 0.0f;   // Tegangan PSU
+float real_c  = 0.0f;   // Arus aktual
+float set_cur = 0.0f;   // Set current dari Op-B
+
+bool limitActive = false;
+
+// -------------------- Alarm state ---------------------------
+bool beepIsOn        = false;
+uint32_t lastBeepMillis  = 0;
+uint32_t beepStartMillis = 0;
+
+bool ledIsOn         = false;
+uint32_t lastBlinkMillis = 0;
+
+// ============================================================
+// BAGIAN 1 - ADC & PERHITUNGAN
+// ============================================================
+
+uint16_t readAverageADC(uint8_t pin) {
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < ADC_SAMPLES; ++i) {
+    sum += analogRead(pin);
+    delayMicroseconds(ADC_SAMPLE_DELAY_US);
+  }
+  return static_cast<uint16_t>(sum / ADC_SAMPLES);
+}
+
+float adcRawToVolts(uint16_t raw) {
+  return (static_cast<float>(raw) * ADC_REFERENCE_V) / ADC_MAX_COUNT;
+}
+
+void readAndCalculate() {
+  rawSense = readAverageADC(PIN_ADC_SENSE);
+  rawOpB   = readAverageADC(PIN_ADC_OPB);
+  rawPsu   = readAverageADC(PIN_ADC_PSU);
+
+  senseVoltage     = adcRawToVolts(rawSense);
+  opBAdcVoltage    = adcRawToVolts(rawOpB);
+  psuAdcVoltage    = adcRawToVolts(rawPsu);
+
+  // Kembalikan tegangan sebelum divider
+  opBOutputVoltage = opBAdcVoltage / OPB_DIVIDER_RATIO;
+
+  // Arus aktual
+  real_c = senseVoltage / SHUNT_RESISTANCE_OHM;
+
+  // Set current
+  set_cur = opBOutputVoltage * SET_CURRENT_A_PER_OPB_V;
+
+  // Tegangan PSU
+  real_v = psuAdcVoltage * PSU_DIVIDER_RATIO;
+
+  // Hindari nilai negatif
+  if (real_c  < 0.0f) real_c  = 0.0f;
+  if (set_cur < 0.0f) set_cur = 0.0f;
+  if (real_v  < 0.0f) real_v  = 0.0f;
+
+  // Status limit (hanya monitor software)
+  limitActive = (set_cur > 0.05f) &&
+                (real_c >= (set_cur * LIMIT_ALARM_PERCENT));
+}
+
+// ============================================================
+// BAGIAN 2 - RGB Common Anode Helper
+// ============================================================
+
+// Common Anode → aktif LOW
+void setRGB(bool r, bool g, bool b) {
+  digitalWrite(PIN_RGB_R, r ? LOW : HIGH);
+  digitalWrite(PIN_RGB_G, g ? LOW : HIGH);
+  digitalWrite(PIN_RGB_B, b ? LOW : HIGH);
+}
+
+void rgbOff() {
+  setRGB(false, false, false);
+}
+
+// ============================================================
+// BAGIAN 3 - OLED DASHBOARD
+// ============================================================
+
+void drawDashboard() {
+  u8g2.clearBuffer();
+
+  // Baris atas: SET & OUT current
+  u8g2.setFont(u8g2_font_5x8_tf);
+  u8g2.setCursor(0, 9);
+  u8g2.print(F("SET "));
+  u8g2.print(set_cur, 2);
+  u8g2.print(F("A"));
+
+  u8g2.setCursor(68, 9);
+  u8g2.print(F("OUT "));
+  u8g2.print(real_c, 2);
+  u8g2.print(F("A"));
+
+  u8g2.drawHLine(0, 13, 128);
+
+  // Tegangan besar di tengah
+  u8g2.setFont(u8g2_font_logisoso24_tn);
+  u8g2.setCursor(0, 46);
+  u8g2.print(real_v, 2);
+
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(108, 44, "V");
+
+  u8g2.drawHLine(0, 51, 128);
+
+  // Status
+  u8g2.setFont(u8g2_font_5x8_tf);
+  u8g2.setCursor(0, 62);
+  if (limitActive) {
+    u8g2.print(F("CURRENT LIMIT"));
+  } else {
+    u8g2.print(F("NORMAL"));
+  }
+
+  u8g2.sendBuffer();
+}
+
+// ============================================================
+// BAGIAN 4 - ALARM (Buzzer + RGB)
+// ============================================================
+
+void handleAlarm() {
+  const uint32_t now = millis();
+
+  // ---------- RGB ----------
+  if (!limitActive) {
+    // Normal → Hijau
+    setRGB(false, true, false);
+    ledIsOn = false;
+  } else {
+    // Limit → Merah berkedip
+    if (now - lastBlinkMillis >= LED_BLINK_INTERVAL_MS) {
+      ledIsOn = !ledIsOn;
+      if (ledIsOn) {
+        setRGB(true, false, false);   // Merah
+      } else {
+        rgbOff();
+      }
+      lastBlinkMillis = now;
+    }
+  }
+
+  // ---------- Buzzer ----------
+  if (!limitActive) {
+    if (beepIsOn) {
+      noTone(PIN_BUZZER);
+      beepIsOn = false;
+    }
+  } else {
+    // Bunyi pendek berulang
+    if (!beepIsOn && (now - lastBeepMillis >= BEEP_INTERVAL_MS)) {
+      tone(PIN_BUZZER, BEEP_FREQUENCY_HZ);
+      beepIsOn = true;
+      beepStartMillis = now;
+      lastBeepMillis = now;
+    }
+
+    if (beepIsOn && (now - beepStartMillis >= BEEP_DURATION_MS)) {
+      noTone(PIN_BUZZER);
+      beepIsOn = false;
+    }
+  }
+}
+
+// ============================================================
+// SETUP & LOOP
+// ============================================================
+
+void setup() {
+  analogReadResolution(12);
+
+  // Buzzer
+  pinMode(PIN_BUZZER, OUTPUT);
+  noTone(PIN_BUZZER);
+
+  // RGB Common Anode
+  pinMode(PIN_RGB_R, OUTPUT);
+  pinMode(PIN_RGB_G, OUTPUT);
+  pinMode(PIN_RGB_B, OUTPUT);
+  rgbOff();
+
+  // I2C OLED
+  Wire.setSDA(PIN_OLED_SDA);
+  Wire.setSCL(PIN_OLED_SCL);
+  Wire.begin();
+
+  u8g2.begin();
+  u8g2.setBusClock(400000);
+
+  // Splash screen
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(0, 24, "LAB BENCH PSU");
+  u8g2.drawStr(0, 40, "RP2040 / Pico");
+  u8g2.sendBuffer();
+
+  // RGB hijau sebentar sebagai indikator start
+  setRGB(false, true, false);
+  delay(700);
+  rgbOff();
+}
+
+void loop() {
+  readAndCalculate();
+  handleAlarm();
+  drawDashboard();
+  delay(SAMPLE_INTERVAL_MS);
+}
