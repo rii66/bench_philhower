@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <U8g2lib.h>
 #include "config.h"
+#include "rgb.h"
 
 // ============================================================
 // LAB BENCH PSU - Raspberry Pi Pico / RP2040
@@ -83,21 +84,6 @@ void readAndCalculate() {
   // Status limit (hanya monitor software)
   limitActive = (set_cur > 0.05f) &&
                 (real_c >= (set_cur * LIMIT_ALARM_PERCENT));
-}
-
-// ============================================================
-// BAGIAN 2 - RGB Common Anode Helper
-// ============================================================
-
-// Common Anode → aktif LOW
-void setRGB(bool r, bool g, bool b) {
-  digitalWrite(PIN_RGB_R, r ? LOW : HIGH);
-  digitalWrite(PIN_RGB_G, g ? LOW : HIGH);
-  digitalWrite(PIN_RGB_B, b ? LOW : HIGH);
-}
-
-void rgbOff() {
-  setRGB(false, false, false);
 }
 
 // ============================================================
@@ -222,10 +208,8 @@ void setup() {
   u8g2.drawStr(0, 40, "RP2040 / Pico");
   u8g2.sendBuffer();
 
-  // RGB hijau sebentar sebagai indikator start
-  setRGB(false, true, false);
-  delay(700);
-  rgbOff();
+  // RGB startup self-test: merah, hijau, biru, ungu, kuning
+  rgbStartupTest();
 }
 
 void loop() {
