@@ -29,6 +29,9 @@ float real_c  = 0.0f;   // Arus aktual
 float set_cur = 0.0f;   // Set current dari Op-B
 
 bool limitActive = false;
+bool warningActive = false;
+bool currentFlow = false;
+bool shortSuspected = false;
 
 // -------------------- Alarm state ---------------------------
 bool beepIsOn        = false;
@@ -81,9 +84,19 @@ void readAndCalculate() {
   if (set_cur < 0.0f) set_cur = 0.0f;
   if (real_v  < 0.0f) real_v  = 0.0f;
 
-  // Status limit (hanya monitor software)
-  limitActive = (set_cur > 0.05f) &&
+  // Klasifikasi arus untuk indikator RGB.
+  currentFlow = (real_c >= CURRENT_FLOW_MIN_A);
+  warningActive = (set_cur > CURRENT_FLOW_MIN_A) &&
+                  (real_c >= (set_cur * CURRENT_WARNING_PERCENT));
+
+  // Current limit adalah indikasi monitor, bukan kendali proteksi.
+  limitActive = (set_cur > CURRENT_FLOW_MIN_A) &&
                 (real_c >= (set_cur * LIMIT_ALARM_PERCENT));
+
+  // Dugaan short hanya jika current limit tercapai DAN tegangan output kolaps.
+  // Ambang tegangan absolut bersifat sementara; lihat config.h.
+  shortSuspected = limitActive &&
+                   (real_v <= SHORT_VOLTAGE_THRESHOLD_V);
 }
 
 // ============================================================
@@ -120,10 +133,16 @@ void drawDashboard() {
   // Status
   u8g2.setFont(u8g2_font_5x8_tf);
   u8g2.setCursor(0, 62);
-  if (limitActive) {
+  if (shortSuspected) {
+    u8g2.print(F("SHORT? CHECK LOAD"));
+  } else if (limitActive) {
     u8g2.print(F("CURRENT LIMIT"));
+  } else if (warningActive) {
+    u8g2.print(F("HEAVY LOAD"));
+  } else if (currentFlow) {
+    u8g2.print(F("LIGHT LOAD"));
   } else {
-    u8g2.print(F("NORMAL"));
+    u8g2.print(F("READY"));
   }
 
   u8g2.sendBuffer();
@@ -137,31 +156,29 @@ void handleAlarm() {
   const uint32_t now = millis();
 
   // ---------- RGB ----------
-  if (!limitActive) {
-    // Normal → Hijau
-    setRGB(false, true, false);
-    ledIsOn = false;
-  } else {
-    // Limit → Merah berkedip
+  if (shortSuspected) {
+    rgbFault();                     // Merah stabil untuk dugaan short
+  } else if (warningActive) {
     if (now - lastBlinkMillis >= LED_BLINK_INTERVAL_MS) {
       ledIsOn = !ledIsOn;
-      if (ledIsOn) {
-        setRGB(true, false, false);   // Merah
-      } else {
-        rgbOff();
-      }
       lastBlinkMillis = now;
     }
+    rgbHeavyLoad(ledIsOn);          // Kuning berkedip lambat
+  } else if (currentFlow) {
+    rgbLightLoad();                 // Biru: arus ringan
+    ledIsOn = false;
+  } else {
+    rgbReady();                     // Hijau: ready / no-load
+    ledIsOn = false;
   }
 
-  // ---------- Buzzer ----------
-  if (!limitActive) {
+  // ---------- Buzzer: hanya untuk dugaan short ----------
+  if (!shortSuspected) {
     if (beepIsOn) {
       noTone(PIN_BUZZER);
       beepIsOn = false;
     }
   } else {
-    // Bunyi pendek berulang
     if (!beepIsOn && (now - lastBeepMillis >= BEEP_INTERVAL_MS)) {
       tone(PIN_BUZZER, BEEP_FREQUENCY_HZ);
       beepIsOn = true;
