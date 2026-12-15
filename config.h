@@ -75,12 +75,20 @@ constexpr float SET_CURRENT_A_PER_OPB_V = 1023.0f / (102.0f * 5.0f);  // ≈ 2.0
 // PSU_DIVIDER_RATIO = V_PSU_aktual / V_ADC2_aktual
 constexpr float PSU_DIVIDER_RATIO = 6.40625f;
 
-// Ambang alarm software (95% dari set current)
-constexpr float LIMIT_ALARM_PERCENT = 0.95f;
+// Ambang indikator arus (berdasarkan set current dari Op-B)
+constexpr float CURRENT_FLOW_MIN_A       = 0.05f;  // Di bawah ini dianggap READY/no-load
+constexpr float CURRENT_WARNING_PERCENT  = 0.80f;  // Kuning mulai pada 80%
+constexpr float LIMIT_ALARM_PERCENT      = 0.95f;  // Wilayah current limit
+
+// Deteksi dugaan short: current limit + tegangan output kolaps.
+// PERHATIAN: ambang absolut ini bersifat sementara. Pada set tegangan
+// output <= nilai ini, beban normal bisa salah terdeteksi sebagai short.
+// Kalibrasi/ubah sesuai rentang tegangan kerja PSU.
+constexpr float SHORT_VOLTAGE_THRESHOLD_V = 1.00f;
 
 // Timing
 constexpr uint32_t SAMPLE_INTERVAL_MS     = 30;
-constexpr uint32_t LED_BLINK_INTERVAL_MS  = 300;
+constexpr uint32_t LED_BLINK_INTERVAL_MS  = 650;
 constexpr uint32_t BEEP_INTERVAL_MS       = 300;
 constexpr uint32_t BEEP_DURATION_MS       = 35;
 constexpr uint16_t BEEP_FREQUENCY_HZ      = 4200;
