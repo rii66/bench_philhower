@@ -89,6 +89,8 @@ constexpr float SHORT_VOLTAGE_THRESHOLD_V = 1.00f;
 // Timing
 constexpr uint32_t SAMPLE_INTERVAL_MS     = 30;
 constexpr uint32_t LED_BLINK_INTERVAL_MS  = 650;
-constexpr uint32_t BEEP_INTERVAL_MS       = 300;
-constexpr uint32_t BEEP_DURATION_MS       = 35;
+constexpr uint8_t  BEEP_BURST_COUNT       = 5;
+constexpr uint32_t BEEP_DURATION_MS       = 100;
+constexpr uint32_t BEEP_GAP_MS            = 120;
+constexpr uint32_t BEEP_GROUP_PAUSE_MS    = 800;
 constexpr uint16_t BEEP_FREQUENCY_HZ      = 4200;
