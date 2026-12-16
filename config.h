@@ -19,9 +19,9 @@
 
 // -------------------- RGB Common Anode -----------------------
 // Aktif LOW (LOW = nyala, HIGH = mati)
-#define PIN_RGB_R       16
+#define PIN_RGB_R       18
 #define PIN_RGB_G       17
-#define PIN_RGB_B       18
+#define PIN_RGB_B       16
 
 // ============================================================
 // KALIBRASI & KONSTANTA HARDWARE
