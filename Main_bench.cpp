@@ -35,6 +35,8 @@ bool shortSuspected = false;
 
 // -------------------- Alarm state ---------------------------
 bool beepIsOn        = false;
+bool beepSequenceStarted = false;
+uint8_t beepCount = 0;
 uint32_t lastBeepMillis  = 0;
 uint32_t beepStartMillis = 0;
 
@@ -172,23 +174,41 @@ void handleAlarm() {
     ledIsOn = false;
   }
 
-  // ---------- Buzzer: hanya untuk dugaan short ----------
+  // ---------- Buzzer: 5 beep berulang hanya untuk dugaan short ----------
   if (!shortSuspected) {
     if (beepIsOn) {
       noTone(PIN_BUZZER);
-      beepIsOn = false;
     }
+    beepIsOn = false;
+    beepSequenceStarted = false;
+    beepCount = 0;
   } else {
-    if (!beepIsOn && (now - lastBeepMillis >= BEEP_INTERVAL_MS)) {
-      tone(PIN_BUZZER, BEEP_FREQUENCY_HZ);
-      beepIsOn = true;
-      beepStartMillis = now;
-      lastBeepMillis = now;
-    }
-
+    // Akhiri beep yang sedang berbunyi.
     if (beepIsOn && (now - beepStartMillis >= BEEP_DURATION_MS)) {
       noTone(PIN_BUZZER);
       beepIsOn = false;
+      ++beepCount;
+      lastBeepMillis = now;
+    }
+
+    // Jeda antar-beep, atau jeda lebih panjang setelah beep ke-5.
+    if (!beepIsOn) {
+      const uint32_t waitMs = (beepCount >= BEEP_BURST_COUNT)
+                                  ? BEEP_GROUP_PAUSE_MS
+                                  : BEEP_GAP_MS;
+
+      // Mulai kelompok pertama langsung saat short terdeteksi.
+      if (!beepSequenceStarted ||
+          (now - lastBeepMillis >= waitMs)) {
+        if (beepCount >= BEEP_BURST_COUNT) {
+          beepCount = 0;
+        }
+
+        tone(PIN_BUZZER, BEEP_FREQUENCY_HZ);
+        beepIsOn = true;
+        beepSequenceStarted = true;
+        beepStartMillis = now;
+      }
     }
   }
 }
