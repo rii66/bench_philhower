@@ -2,13 +2,19 @@
 
 // ============================================================
 // LAB BENCH PSU - Raspberry Pi Pico / RP2040
-// config.h  (Pin + Kalibrasi digabung)
+// Diagnostic baseline: verify ADC0 (sense) and ADC1 (Op-B).
+//
+// GP28 / PSU voltage-divider measurement is intentionally disabled.
+// No current/short classification is enabled until the analog
+// sense path and the hardware limiter have been verified.
 // ============================================================
 
 // -------------------- Analog Inputs (ADC) --------------------
-#define PIN_ADC_SENSE   26   // ADC0 / GP26 : tegangan sense shunt R050
-#define PIN_ADC_OPB     27   // ADC1 / GP27 : output Op-B setelah divider
-#define PIN_ADC_PSU     28   // ADC2 / GP28 : tegangan output PSU
+#define PIN_ADC_SENSE   26   // ADC0 / GP26 : sense input from hardware
+#define PIN_ADC_OPB     27   // ADC1 / GP27 : Op-B output through 10k/20k divider
+
+// GP28 / ADC2 PSU voltage-divider path is disabled for this stage.
+// #define PIN_ADC_PSU    28
 
 // -------------------- OLED I2C (SSD1306) ---------------------
 #define PIN_OLED_SDA     4
@@ -18,31 +24,36 @@
 #define PIN_BUZZER      15
 
 // -------------------- RGB Common Anode -----------------------
-// Aktif LOW (LOW = nyala, HIGH = mati)
+// Active LOW (LOW = ON, HIGH = OFF)
 #define PIN_RGB_R       18
 #define PIN_RGB_G       17
 #define PIN_RGB_B       16
 
 // ============================================================
-// KALIBRASI & KONSTANTA HARDWARE
+// ADC DIAGNOSTIC SETTINGS
 // ============================================================
 
-// RP2040 ADC 12-bit
-constexpr float ADC_REFERENCE_V     = 3.3f;
-constexpr float ADC_MAX_COUNT       = 4095.0f;
-constexpr uint8_t ADC_SAMPLES       = 12;
-constexpr uint32_t ADC_SAMPLE_DELAY_US = 250;
+// RP2040 ADC 12-bit. 3.3V is a nominal reference; verify/calibrate
+// against a meter before converting ADC volts into engineering units.
+constexpr float ADC_REFERENCE_V        = 3.3f;
+constexpr float ADC_MAX_COUNT           = 4095.0f;
+constexpr uint8_t ADC_SAMPLES           = 16;
+constexpr uint32_t ADC_SAMPLE_DELAY_US  = 100;
 
-// Shunt R050 (0.05 ohm)
-constexpr float SHUNT_RESISTANCE_OHM = 0.05f;
-
-// Divider Op-B → ADC1
-// Op-B OUT -- 10k --+-- ADC
+// ============================================================
+// OP-B DIVIDER (KEPT; THIS IS NOT THE DISABLED PSU DIVIDER)
+// ============================================================
+//
+// Op-B OUT -- 10k --+-- GP27 / ADC1
 //                  |
 //                 20k
 //                  |
 //                 GND
-// Rasio = 20/(10+20) = 0.666667
+//
+// Ratio = Vadc / Vopb = 20k / (10k + 20k) = 0.666667.
+// Keep this only if these exact resistors are physically installed.
+// The display shows both ADC1 voltage and reconstructed Op-B voltage.
+
 constexpr float OPB_DIVIDER_R_TOP_OHM    = 10000.0f;
 constexpr float OPB_DIVIDER_R_BOTTOM_OHM = 20000.0f;
 constexpr float OPB_DIVIDER_RATIO =
@@ -50,47 +61,18 @@ constexpr float OPB_DIVIDER_RATIO =
     (OPB_DIVIDER_R_TOP_OHM + OPB_DIVIDER_R_BOTTOM_OHM);
 
 // ============================================================
-// CATATAN PENTING - LM324
-// ============================================================
-// LM324 dengan VCC 5V TIDAK rail-to-rail.
-// Output high maksimal biasanya hanya \~3.5V – 3.8V.
-// Setelah divider 10k/20k → ADC melihat \~2.3V – 2.53V.
-//
-// Karena itu SET_CURRENT_A_PER_OPB_V HARUS dikalibrasi ulang
-// setelah rangkaian final (bukan pakai nilai Nano lama).
-//
-// Cara kalibrasi:
-// 1. Putar pot ke posisi maksimum
-// 2. Ukur tegangan aktual di output Op-B (sebelum divider)
-// 3. Ukur arus aktual yang dihasilkan
-// 4. SET_CURRENT_A_PER_OPB_V = Arus_aktual / Tegangan_OpB
+// RESERVED HARDWARE VALUES — NOT USED IN DIAGNOSTIC MODE
 // ============================================================
 
-// Nilai awal (masih dari konversi Nano lama). WAJIB diganti setelah kalibrasi!
-constexpr float SET_CURRENT_A_PER_OPB_V = 1023.0f / (102.0f * 5.0f);  // ≈ 2.006
+// R050 shunt. Do not calculate current from this alone until
+// GP26's actual connection, amplifier gain, and offset are confirmed.
+constexpr float SHUNT_RESISTANCE_OHM = 0.05f;
 
-// Divider tegangan PSU
-// Nilai awal: 20.5V → 3.2V  → 6.40625
-// Ganti setelah diukur dengan multimeter:
-// PSU_DIVIDER_RATIO = V_PSU_aktual / V_ADC2_aktual
-constexpr float PSU_DIVIDER_RATIO = 6.40625f;
+// Intentionally removed from the active diagnostic firmware:
+// - SET_CURRENT_A_PER_OPB_V (old Nano-derived, unverified scale)
+// - PSU_DIVIDER_RATIO / GP28 voltage measurement
+// - current warning/limit thresholds
+// - voltage-collapse / suspected-short threshold
 
-// Ambang indikator arus (berdasarkan set current dari Op-B)
-constexpr float CURRENT_FLOW_MIN_A       = 0.05f;  // Di bawah ini dianggap READY/no-load
-constexpr float CURRENT_WARNING_PERCENT  = 0.80f;  // Kuning mulai pada 80%
-constexpr float LIMIT_ALARM_PERCENT      = 0.95f;  // Wilayah current limit
-
-// Deteksi dugaan short: current limit + tegangan output kolaps.
-// PERHATIAN: ambang absolut ini bersifat sementara. Pada set tegangan
-// output <= nilai ini, beban normal bisa salah terdeteksi sebagai short.
-// Kalibrasi/ubah sesuai rentang tegangan kerja PSU.
-constexpr float SHORT_VOLTAGE_THRESHOLD_V = 1.00f;
-
-// Timing
-constexpr uint32_t SAMPLE_INTERVAL_MS     = 30;
-constexpr uint32_t LED_BLINK_INTERVAL_MS  = 650;
-constexpr uint8_t  BEEP_BURST_COUNT       = 5;
-constexpr uint32_t BEEP_DURATION_MS       = 100;
-constexpr uint32_t BEEP_GAP_MS            = 120;
-constexpr uint32_t BEEP_GROUP_PAUSE_MS    = 800;
-constexpr uint16_t BEEP_FREQUENCY_HZ      = 4200;
+// OLED refresh interval.
+constexpr uint32_t SAMPLE_INTERVAL_MS = 100;
